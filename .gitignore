@@ -1,0 +1,23 @@
+# Dades personals: mai al repositori
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.ndjson
+*.ndjson.gz
+*.fit
+*.sml
+*.sml.json
+session*.json
+.env
+probe-report*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
