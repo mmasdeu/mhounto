@@ -114,8 +114,43 @@ def store_samples(con: sqlite3.Connection, key: str, sml_doc: dict) -> int:
         [(key, *(r[c] for c in cols)) for r in rows])
     con.executemany("INSERT INTO workout_events (key, t_ms, kind, raw) VALUES (?, ?, ?, ?)",
                     [(key, e["t_ms"], e["kind"], e["raw"]) for e in events])
-    store_best_efforts(con, key, rows)
+    store_derived(con, key, rows)
     return len(rows)
+
+
+def store_derived(con: sqlite3.Connection, key: str, rows: list[dict]) -> None:
+    """Totes les dades derivades d'un entrenament: millors marques, corbes de millor mitjana i pujades."""
+    store_best_efforts(con, key, rows)
+    import pandas as pd
+
+    df = pd.DataFrame(rows)
+    con.execute("DELETE FROM mean_max WHERE key=?", (key,))
+    con.execute("DELETE FROM climbs WHERE key=?", (key,))
+    if df.empty:
+        return
+    act = con.execute("SELECT activity_id FROM workouts WHERE key=?", (key,)).fetchone()
+    name = activity_name(act[0] if act else None)
+    for c in ("t", "distance", "cadence", "hr", "speed", "altitude", "vspeed"):
+        if c not in df:
+            df[c] = float("nan")
+    # velocitat neta: mediana mòbil (pics del GPS) i límit versemblant per a l'esport
+    df["speed"] = df["speed"].rolling(9, center=True, min_periods=1).median().clip(
+        upper=analytics.max_plausible_speed(name))
+    mm = []
+    for metric in ("hr", "speed"):
+        if metric in df and df[metric].notna().sum() > 10:
+            mm += [(key, metric, d, v) for d, v in analytics.mean_max(df, metric).items()]
+    if name in analytics.FOOT and df["speed"].notna().sum() > 60 and df["altitude"].notna().sum() > 60:
+        gdf = df.assign(gap=analytics.gap_speed(df.fillna({"altitude": df["altitude"].ffill()})))
+        mm += [(key, "gap", d, v) for d, v in analytics.mean_max(gdf, "gap").items()]
+    con.executemany("INSERT OR REPLACE INTO mean_max (key, metric, duration_s, value) VALUES (?, ?, ?, ?)", mm)
+    if df["altitude"].notna().sum() > 60:
+        c = analytics.climbs(df)
+        con.executemany(
+            "INSERT OR REPLACE INTO climbs (key, t_start, t_end, gain_m, duration_s, distance_m, vam_m_h, alt_start, "
+            "alt_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(key, r.t_start, r.t_end, r.desnivell_m, r.durada_s, None if pd.isna(r.distancia_m) else r.distancia_m,
+              r.vam_m_h, r.alt_inici, r.alt_final) for r in c.itertuples()])
 
 
 def store_best_efforts(con: sqlite3.Connection, key: str, rows: list[dict]) -> None:
@@ -204,7 +239,7 @@ def sync_wellness(con: sqlite3.Connection, client: SuuntoClient, stats: Stats, f
 # ---------------------------------------------------------------- notificació
 def _notify(title: str, body: str) -> None:
     if shutil.which("notify-send"):
-        subprocess.run(["notify-send", "-a", "suunto-local", "-u", "normal", title, body],
+        subprocess.run(["notify-send", "-a", "MhoUnto", "-u", "normal", title, body],
                        check=False, timeout=10)
 
 
@@ -214,8 +249,8 @@ def _notify_auth_expired(con: sqlite3.Connection) -> None:
     prev = con.execute("SELECT COUNT(*) FROM sync_runs WHERE status='auth_expired' AND started_utc>=? "
                        "AND id < (SELECT MAX(id) FROM sync_runs)", (cutoff,)).fetchone()[0]
     if not prev:
-        _notify("Suunto: cal tornar a iniciar sessió",
-                "La sessió ha caducat. Executa scripts/login.sh al repositori suunto-local.")
+        _notify("MhoUnto: cal tornar a iniciar sessió a Suunto",
+                "La sessió ha caducat. Executa scripts/login.sh al repositori de MhoUnto.")
 
 
 # ---------------------------------------------------------------------- main
@@ -282,14 +317,14 @@ def reparse(cfg: Config) -> int:
 
 
 def recompute_best_efforts(cfg: Config) -> int:
-    """Recalcula les millors marques a partir de workout_samples (sense tornar a llegir els SML)."""
+    """Recalcula totes les dades derivades a partir de workout_samples (sense tornar a llegir els SML)."""
     con = db.connect(cfg.db_path)
     keys = [r[0] for r in con.execute("SELECT DISTINCT key FROM workout_samples")]
     for key in keys:
-        rows = [{"t": t, "distance": d, "cadence": c} for t, d, c in
-                con.execute("SELECT t, distance, cadence FROM workout_samples WHERE key=? AND distance IS NOT NULL "
-                            "ORDER BY t", (key,))]
-        store_best_efforts(con, key, rows)
+        cols = ["t", "distance", "cadence", "hr", "speed", "altitude", "vspeed"]
+        rows = [dict(zip(cols, r)) for r in
+                con.execute(f"SELECT {', '.join(cols)} FROM workout_samples WHERE key=? ORDER BY t", (key,))]
+        store_derived(con, key, rows)
     con.commit()
     con.close()
     return len(keys)

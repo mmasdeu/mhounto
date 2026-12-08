@@ -6,7 +6,7 @@
 set -euo pipefail
 umask 077
 
-CONF="${SUUNTO_LOCAL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/suunto-local}"
+CONF="${MHOUNTO_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/mhounto}"
 mkdir -p "$CONF" && chmod 700 "$CONF"
 export SUUNTOOL_SESSION_FILE="$CONF/session.json"
 

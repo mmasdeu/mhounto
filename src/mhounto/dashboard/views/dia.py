@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from suunto_local.dashboard import common as cm
+from mhounto.dashboard import common as cm
 
 
 def render() -> None:

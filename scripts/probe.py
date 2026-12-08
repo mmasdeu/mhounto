@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Sondeig de viabilitat de suunto-local (només lectura, només biblioteca estàndard).
+"""Sondeig de viabilitat de MhoUnto (només lectura, només biblioteca estàndard).
 
 Descarrega dades reals del compte autenticat amb ./scripts/login.sh i en fa un
 informe ESTRUCTURAL: recomptes, rangs temporals, intervals de mostreig i noms
 de camps. Mai imprimeix valors personals (noms, correu, coordenades, claus,
 números de sèrie). Les dades en brut es desen només al directori privat
-(~/.local/share/suunto-local/probe, permisos 0700).
+(~/.local/share/mhounto/probe, permisos 0700).
 
 Ús:  python3 -I scripts/probe.py [--max-sml 6]
 """
@@ -24,10 +24,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-API = os.environ.get("SUUNTO_LOCAL_API", "https://api.sports-tracker.com/apiserver/v1/")
-TIMELINE = os.environ.get("SUUNTO_LOCAL_TIMELINE", "https://247.sports-tracker.com/v1/")
+API = os.environ.get("MHOUNTO_API", "https://api.sports-tracker.com/apiserver/v1/")
+TIMELINE = os.environ.get("MHOUNTO_TIMELINE", "https://247.sports-tracker.com/v1/")
 USER_AGENT = "com.stt.android.suunto/6008013"  # el mateix que suuntool
-MIN_INTERVAL_S = float(os.environ.get("SUUNTO_LOCAL_MIN_INTERVAL", "1.0"))  # respecte pels límits del servidor
+MIN_INTERVAL_S = float(os.environ.get("MHOUNTO_MIN_INTERVAL", "1.0"))  # respecte pels límits del servidor
 WELLNESS_STREAMS = ("sleep", "activity", "recovery", "sleepstages")
 EXTENSION_TYPES = [
     "SummaryExtension", "FitnessExtension", "SkiExtension", "IntensityExtension",
@@ -42,10 +42,10 @@ SUUNTOOL_WORKOUT_FIELDS = {
     "startPosition", "stopPosition", "centerPosition",
 }
 
-CONF = Path(os.environ.get("SUUNTO_LOCAL_CONFIG",
-                           Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "suunto-local"))
-DATA = Path(os.environ.get("SUUNTO_LOCAL_DATA",
-                           Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "suunto-local"))
+CONF = Path(os.environ.get("MHOUNTO_CONFIG",
+                           Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "mhounto"))
+DATA = Path(os.environ.get("MHOUNTO_DATA",
+                           Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "mhounto"))
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

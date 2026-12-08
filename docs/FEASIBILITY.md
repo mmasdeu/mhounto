@@ -1,8 +1,8 @@
-# Prova de viabilitat: suunto-local sobre suuntool
+# Prova de viabilitat: MhoUnto sobre suuntool
 
 Estat: **prova completada amb el compte real (2026-12-08). Resultat: satisfactori.**
 Aquest document no conté cap dada personal. Els resultats reals del compte es
-desen només a `~/.local/share/suunto-local/probe-report.json`.
+desen només a `~/.local/share/mhounto/probe-report.json`.
 
 ## 1. Revisió del repositori
 
@@ -43,11 +43,11 @@ secret extret de l'APK Android (v6.8.13) i acompanyat d'un TOTP derivat amb
 PBKDF2 d'un segon secret incrustat i del correu. El servidor retorna una
 `sessionkey`, que després s'envia a cada petició a la capçalera `STTAuthorization`.
 
-| # | Observació | Risc | Mitigació a suunto-local |
+| # | Observació | Risc | Mitigació a MhoUnto |
 |---|---|---|---|
 | 1 | Els «secrets» identifiquen l'aplicació, no l'usuari; són públics al repositori. El client es fa passar per l'app oficial (User-Agent `com.stt.android.suunto/6008013`). | Possible incompliment dels termes de servei; quan Suunto rota les claus amb una versió nova de l'app, el login deixa de funcionar. | Ús personal, només lectura, peticions espaiades. El sistema avisa en lloc de reintentar. |
 | 2 | La contrasenya no passa mai per la línia d'ordres: es llegeix d'un TTY sense eco o de stdin i no es desa. | Baix. | `scripts/login.sh` interactiu; la contrasenya no passa per cap altre procés. |
-| 3 | La `sessionkey` és un testimoni de portador de llarga durada (~30 dies segons l'autor) que es desa en clar en un JSON amb permisos 0600, juntament amb el correu i el `userKey`. No té àmbit: dona accés complet al compte, inclosa l'escriptura i l'esborrat. No hi ha testimoni de refresc. | Mitjà: qui obtingui el fitxer controla el compte. | Fitxer en un directori dedicat amb permisos 0700/0600. El codi de suunto-local mai envia peticions d'escriptura. Quan la sessió caduca, es demana un login manual. |
+| 3 | La `sessionkey` és un testimoni de portador de llarga durada (~30 dies segons l'autor) que es desa en clar en un JSON amb permisos 0600, juntament amb el correu i el `userKey`. No té àmbit: dona accés complet al compte, inclosa l'escriptura i l'esborrat. No hi ha testimoni de refresc. | Mitjà: qui obtingui el fitxer controla el compte. | Fitxer en un directori dedicat amb permisos 0700/0600. El codi de MhoUnto mai envia peticions d'escriptura. Quan la sessió caduca, es demana un login manual. |
 | 4 | Els clients HTTP de Go i de `urllib` reenvien capçaleres personalitzades com `STTAuthorization` quan segueixen una redirecció, fins i tot cap a un altre domini. | Baix (cal una redirecció maliciosa des de Suunto). | Les redireccions es bloquegen al client Python. |
 | 5 | En mode no-TTY, `suuntool login` escriu la sessió completa (amb la clau) a stdout. | Pot quedar als registres. | `login.sh` descarta stdout. |
 | 6 | `SUUNTOOL_BASE_URL` pot redirigir la contrasenya a qualsevol servidor. | Depèn de la confiança en l'entorn. | No es defineix mai. |

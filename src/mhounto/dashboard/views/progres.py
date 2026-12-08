@@ -1,12 +1,26 @@
-"""Progrés: càrrega d'entrenament (CTL/ATL/TSB), VO2max i estadístiques per període."""
+"""Progrés: càrrega d'entrenament (CTL/ATL/TSB) amb anotacions, desnivell, VO2max i estadístiques per període."""
 from __future__ import annotations
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from suunto_local import analytics
-from suunto_local.dashboard import common as cm
+from mhounto import analytics
+from mhounto.dashboard import common as cm
+from mhounto.local_store import LocalStore
+
+KIND_COLORS = {"Malaltia": 7, "Lesió": 1, "Viatge": 2, "Descans": 0, "Altres": 6}
+
+
+def add_day_notes(fig, notes: pd.DataFrame, d0, d1) -> None:
+    """Franges de les anotacions de dies (malaltia, lesió, viatge…) sobre un gràfic temporal."""
+    for r in notes.itertuples():
+        a, b = pd.Timestamp(r.day_from), pd.Timestamp(r.day_to) + pd.Timedelta(days=1)
+        if b < pd.Timestamp(d0) or a > pd.Timestamp(d1) + pd.Timedelta(days=1):
+            continue
+        fig.add_vrect(x0=a, x1=b, fillcolor=cm.PAL[KIND_COLORS.get(r.kind, 6)], opacity=0.15, line_width=0,
+                      layer="below", annotation_text=r.kind, annotation_position="top left",
+                      annotation_font_color=cm.C["ink2"], annotation_font_size=11)
 
 METRICS = {"Hores": "hores", "Distància (km)": "km", "Desnivell (m)": "ascent_m", "Entrenaments": "key",
            "Energia (kcal)": "energy_kcal", "TSS": "tss"}
@@ -41,12 +55,37 @@ def render() -> None:
             go.Scatter(x=view["dia"], y=view["atl"], name="Fatiga (ATL)", line=dict(color=cm.S2, width=2)),
         ])
         fig.update_traces(hovertemplate="%{y:.0f}")
+        notes = LocalStore(cm.DB).day_notes()
+        add_day_notes(fig, notes, d0, d1)
         cm.show(cm.fig_done(fig, 320, title="Càrrega d'entrenament", yaxis_title="TSS/dia"), cm.rnd(view, 1))
+        if notes.empty:
+            st.caption("Pots marcar dies de malaltia, lesió o viatge a **Diari → Anotacions** i apareixeran aquí.")
         fig = go.Figure(go.Bar(x=view["dia"], y=view["tsb"], hovertemplate="%{y:+.0f}<extra></extra>",
                                marker_color=[cm.PAL[0] if v >= 0 else cm.PAL[7] for v in view["tsb"]]))
         fig.add_hline(y=0, line_color=cm.C["axis"], line_width=1)
+        add_day_notes(fig, notes, d0, d1)
         cm.show(cm.fig_done(fig, 260, title="Frescor (TSB): positiu = descansat, negatiu = fatigat",
                             hovermode="closest", bargap=0.05))
+
+    # --- desnivell setmanal per família
+    Wp = W_all[cm.in_range(W_all["start"], d0, d1)]
+    if Wp["ascent_m"].fillna(0).sum() > 0:
+        monthly = (d1 - d0).days > 730
+        per = Wp["start"].dt.to_period("M" if monthly else "W-SUN").dt.start_time
+        g = Wp.assign(periode=per).groupby(["periode", cm.GCOL], as_index=False)["ascent_m"].sum()
+        colors = cm.group_colors()
+        fig = go.Figure()
+        for fam in cm.group_order(g[cm.GCOL]):
+            gg = g[g[cm.GCOL] == fam]
+            other = cm.is_hollow(fam)
+            fig.add_trace(go.Bar(x=gg["periode"], y=gg["ascent_m"], name=fam,
+                                 marker=dict(color=cm.C["surface"] if other else colors[fam],
+                                             line=dict(color=colors[fam] if other else cm.C["surface"],
+                                                       width=1.5 if other else 2)),
+                                 hovertemplate="%{y:,.0f} m<extra>" + fam + "</extra>"))
+        cm.show(cm.fig_done(fig, 320, barmode="stack", yaxis_title="m",
+                            title=f"Desnivell positiu per {'mes' if monthly else 'setmana'}", hovermode="x"),
+                g.pivot_table(index="periode", columns=cm.GCOL, values="ascent_m", fill_value=0).round(0).reset_index())
 
     # --- VO2max
     vo = W_all.dropna(subset=["vo2max"])

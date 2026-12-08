@@ -7,8 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from suunto_local import sync
-from suunto_local.config import load_config
+from mhounto import sync
+from mhounto.config import load_config
 
 N_WORKOUTS = 230
 
@@ -97,11 +97,11 @@ def env(tmp_path, monkeypatch):
     conf.mkdir()
     (conf / "session.json").write_text(json.dumps({"sessionkey": "SKTEST"}))
     (conf / "session.json").chmod(0o600)
-    monkeypatch.setenv("SUUNTO_LOCAL_CONFIG", str(conf))
-    monkeypatch.setenv("SUUNTO_LOCAL_DATA", str(tmp_path / "data"))
-    monkeypatch.setenv("SUUNTO_LOCAL_API", base + "/api/")
-    monkeypatch.setenv("SUUNTO_LOCAL_TIMELINE", base + "/tl/")
-    monkeypatch.setenv("SUUNTO_LOCAL_MIN_INTERVAL", "0")
+    monkeypatch.setenv("MHOUNTO_CONFIG", str(conf))
+    monkeypatch.setenv("MHOUNTO_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("MHOUNTO_API", base + "/api/")
+    monkeypatch.setenv("MHOUNTO_TIMELINE", base + "/tl/")
+    monkeypatch.setenv("MHOUNTO_MIN_INTERVAL", "0")
     monkeypatch.delenv("SUUNTOOL_SESSION_FILE", raising=False)
     monkeypatch.setattr(sync, "_notify", lambda *a: None)
     yield fake, load_config()
@@ -165,3 +165,16 @@ def test_world_readable_session_is_rejected(env):
     status, _ = sync.run(cfg)
     assert status == "error"
     assert not fake.requests
+
+
+def test_legacy_dirs_are_migrated(tmp_path, monkeypatch):
+    for var in ("MHOUNTO_CONFIG", "MHOUNTO_DATA"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    (tmp_path / "cfg" / "suunto-local").mkdir(parents=True)
+    (tmp_path / "cfg" / "suunto-local" / "session.json").write_text("{}")
+    (tmp_path / "data" / "suunto-local").mkdir(parents=True)
+    cfg = load_config()
+    assert cfg.config_dir == tmp_path / "cfg" / "mhounto" and (cfg.config_dir / "session.json").exists()
+    assert cfg.data_dir.exists() and not (tmp_path / "data" / "suunto-local").exists()

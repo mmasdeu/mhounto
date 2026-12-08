@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from suunto_local.dashboard import common as cm
+from mhounto.dashboard import common as cm
 
 CHANNELS = [("hr", "FC (bpm)"), ("altitude", "Altitud (m)"), ("kmh", "Velocitat (km/h)"),
             ("cadence", "Cadència (/min)"), ("power", "Potència (W)")]

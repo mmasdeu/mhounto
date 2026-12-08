@@ -6,8 +6,8 @@ import json
 import pandas as pd
 import streamlit as st
 
-from suunto_local.dashboard import common as cm
-from suunto_local.dashboard import data
+from mhounto.dashboard import common as cm
+from mhounto.dashboard import data
 
 
 def render() -> None:
@@ -36,4 +36,4 @@ def render() -> None:
     st.subheader("Execucions")
     runs = data.sync_runs(cm.DB)
     st.dataframe(runs, width="stretch", hide_index=True)
-    st.caption("Per sincronitzar ara: `suunto-local sync` (o `systemctl --user start suunto-local-sync.service`).")
+    st.caption("Per sincronitzar ara: `mhounto sync` (o `systemctl --user start mhounto-sync.service`).")

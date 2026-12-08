@@ -46,14 +46,28 @@ class Config:
             d.chmod(0o700)
 
 
+LEGACY_NAME = "suunto-local"  # nom anterior de l'aplicació
+
+
+def _migrate_legacy(new: Path) -> None:
+    """Si existeix el directori amb el nom antic i no el nou, el mou (una sola vegada)."""
+    old = new.with_name(LEGACY_NAME)
+    if not new.exists() and old.is_dir():
+        old.rename(new)
+
+
 def load_config() -> Config:
-    config_dir = Path(os.environ.get("SUUNTO_LOCAL_CONFIG", _xdg("XDG_CONFIG_HOME", ".config") / "suunto-local"))
-    data_dir = Path(os.environ.get("SUUNTO_LOCAL_DATA", _xdg("XDG_DATA_HOME", ".local/share") / "suunto-local"))
+    config_dir = Path(os.environ.get("MHOUNTO_CONFIG", _xdg("XDG_CONFIG_HOME", ".config") / "mhounto"))
+    data_dir = Path(os.environ.get("MHOUNTO_DATA", _xdg("XDG_DATA_HOME", ".local/share") / "mhounto"))
+    if "MHOUNTO_CONFIG" not in os.environ:
+        _migrate_legacy(config_dir)
+    if "MHOUNTO_DATA" not in os.environ:
+        _migrate_legacy(data_dir)
     kw = {}
-    if os.environ.get("SUUNTO_LOCAL_API"):
-        kw["api_base"] = os.environ["SUUNTO_LOCAL_API"]
-    if os.environ.get("SUUNTO_LOCAL_TIMELINE"):
-        kw["timeline_base"] = os.environ["SUUNTO_LOCAL_TIMELINE"]
-    if os.environ.get("SUUNTO_LOCAL_MIN_INTERVAL"):
-        kw["min_interval_s"] = float(os.environ["SUUNTO_LOCAL_MIN_INTERVAL"])
+    if os.environ.get("MHOUNTO_API"):
+        kw["api_base"] = os.environ["MHOUNTO_API"]
+    if os.environ.get("MHOUNTO_TIMELINE"):
+        kw["timeline_base"] = os.environ["MHOUNTO_TIMELINE"]
+    if os.environ.get("MHOUNTO_MIN_INTERVAL"):
+        kw["min_interval_s"] = float(os.environ["MHOUNTO_MIN_INTERVAL"])
     return Config(config_dir=config_dir, data_dir=data_dir, **kw)

@@ -6,8 +6,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from suunto_local.dashboard import common as cm
-from suunto_local.dashboard import theme
+from mhounto.dashboard import common as cm
+from mhounto.dashboard import theme
 
 
 def _setup():
@@ -124,3 +124,47 @@ def render_sleep() -> None:
         fig.update_traces(hovertemplate="%{y:.0f} bpm")
         cm.show(cm.fig_done(fig, 300, title="Freqüència cardíaca durant el son", yaxis_title="bpm"))
 
+        sleep_regularity_section(SL[~SL["migdiada"]])
+
+
+def _clock(h: float) -> str:
+    if h is None or pd.isna(h):
+        return "—"
+    h = h % 24
+    return f"{int(h):02d}:{int(round((h % 1) * 60)) % 60:02d}"
+
+
+def sleep_regularity_section(S: pd.DataFrame) -> None:
+    """Regularitat: hora d'anar a dormir i de llevar-se (el son principal de cada nit)."""
+    from mhounto import analytics
+
+    if S.empty:
+        return
+    main = S.loc[S.groupby("nit")["duration_s"].idxmax()]
+    r = analytics.sleep_regularity(main)
+    st.subheader("Regularitat del son")
+    sd_bed = r["anar_a_dormir_h"].std() * 60
+    sd_wake = r["llevar_se_h"].std() * 60
+    wk = r["nit"].dt.dayofweek
+    weekend = r[wk.isin([4, 5])]["mig_h"].mean()     # nits de divendres i dissabte
+    weekday = r[~wk.isin([4, 5])]["mig_h"].mean()
+    c = st.columns(4)
+    c[0].metric("Anar a dormir (mitjana)", _clock(r["anar_a_dormir_h"].mean()))
+    c[1].metric("Llevar-se (mitjana)", _clock(r["llevar_se_h"].mean()))
+    c[2].metric("Variabilitat", f"± {sd_bed:.0f} / ± {sd_wake:.0f} min",
+                help="Desviació estàndard de l'hora d'anar a dormir / de llevar-se. Com més baixa, més regular.")
+    c[3].metric("Jet lag social", f"{abs(weekend - weekday) * 60:.0f} min" if pd.notna(weekend) and pd.notna(weekday) else "—",
+                help="Diferència del punt mig del son entre les nits de cap de setmana (dv i ds) i la resta.")
+    roll = r.set_index("nit")[["anar_a_dormir_h", "llevar_se_h"]].rolling("7D").median().reset_index()
+    fig = go.Figure()
+    for col, name, color in (("anar_a_dormir_h", "Anar a dormir", cm.S1), ("llevar_se_h", "Llevar-se", cm.S2)):
+        fig.add_trace(go.Scatter(x=r["nit"], y=r[col], mode="markers", name=name, legendgroup=name, showlegend=False,
+                                 marker=dict(size=6, color=color, opacity=0.35),
+                                 text=r[col].map(_clock), hovertemplate=f"{name}: " + "%{text}<extra></extra>"))
+        fig.add_trace(go.Scatter(x=roll["nit"], y=roll[col], mode="lines", name=f"{name} (mediana 7 dies)",
+                                 legendgroup=name, line=dict(color=color, width=2), hoverinfo="skip"))
+    ticks = list(range(18, 38, 2))
+    fig.update_yaxes(tickvals=ticks, ticktext=[_clock(t) for t in ticks], autorange="reversed", title="Hora")
+    cm.show(cm.fig_done(fig, 340, title="Hora d'anar a dormir i de llevar-se", hovermode="closest"),
+            r.assign(anar_a_dormir=r["anar_a_dormir_h"].map(_clock), llevar_se=r["llevar_se_h"].map(_clock),
+                     durada=(r["duration_s"] / 3600).round(2))[["nit", "anar_a_dormir", "llevar_se", "durada"]])

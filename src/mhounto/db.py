@@ -2,14 +2,14 @@
 
 Principi: la còpia sense pèrdua és el JSON/FIT en brut (columnes `raw` i
 fitxers a `raw/`). Les columnes tipades són derivades, en unitats habituals,
-i es poden regenerar (`suunto-local reparse`).
+i es poden regenerar (`mhounto reparse`).
 """
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workouts (
@@ -141,6 +141,69 @@ CREATE TABLE IF NOT EXISTS audit_log (
 """
 
 
+SCHEMA_V3 = """
+-- Derivades (es regeneren amb `mhounto analyze`)
+CREATE TABLE IF NOT EXISTS mean_max (
+    key        TEXT NOT NULL,
+    metric     TEXT NOT NULL,          -- hr (bpm), speed (m/s), gap (m/s)
+    duration_s INTEGER NOT NULL,
+    value      REAL NOT NULL,
+    PRIMARY KEY (key, metric, duration_s)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS climbs (
+    key         TEXT NOT NULL,
+    t_start     REAL NOT NULL,
+    t_end       REAL NOT NULL,
+    gain_m      REAL NOT NULL,
+    duration_s  REAL,
+    distance_m  REAL,
+    vam_m_h     REAL,
+    alt_start   REAL,
+    alt_end     REAL,
+    PRIMARY KEY (key, t_start)
+) WITHOUT ROWID;
+
+-- Dades locals de l'usuari (mai s'envien a Suunto)
+CREATE TABLE IF NOT EXISTS workout_notes (
+    key         TEXT PRIMARY KEY,
+    note        TEXT,
+    tags        TEXT,                  -- JSON: llista d'etiquetes
+    exclude_records INTEGER NOT NULL DEFAULT 0,
+    updated_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gear (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    kind        TEXT,                  -- sabatilles, bicicleta, esquís...
+    families    TEXT,                  -- JSON: famílies a les quals s'assigna per defecte
+    since_day   TEXT,                  -- assignació per defecte a partir d'aquest dia
+    retired_day TEXT,
+    start_km    REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS workout_gear (
+    key     TEXT NOT NULL,
+    gear_id INTEGER NOT NULL REFERENCES gear(id) ON DELETE CASCADE,
+    PRIMARY KEY (key, gear_id)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS day_notes (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    day_from  TEXT NOT NULL,
+    day_to    TEXT NOT NULL,
+    kind      TEXT NOT NULL,           -- Malaltia, Lesió, Viatge, Descans, Altres
+    note      TEXT
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL                -- JSON
+);
+"""
+
+
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     new = not path.exists()
@@ -161,6 +224,8 @@ def migrate(con: sqlite3.Connection) -> None:
         con.executescript(SCHEMA)
     if v < 2:
         con.executescript(SCHEMA_V2)
+    if v < 3:
+        con.executescript(SCHEMA_V3)
     if v < SCHEMA_VERSION:
         con.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         con.commit()

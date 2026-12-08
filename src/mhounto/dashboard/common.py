@@ -9,9 +9,9 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from suunto_local.config import load_config
-from suunto_local.db import connect_readonly
-from suunto_local.dashboard import data, theme
+from mhounto.config import load_config
+from mhounto.db import connect_readonly
+from mhounto.dashboard import data, theme
 
 CFG = load_config()
 DB = CFG.db_path
@@ -24,9 +24,65 @@ ZONE_COLORS = theme.SEQUENTIAL_BLUE[1:6]  # Z1..Z5, rampa ordinal d'un sol to
 
 
 # ------------------------------------------------------------- memòria cau
+# Incrementa-ho quan canviï el format dels DataFrames que es desen a la memòria cau: així
+# un tauler ja obert no reutilitza dades amb columnes antigues després d'actualitzar el codi.
+DATA_VERSION = 3
+
+GCOL = "color_grup"  # columna amb l'etiqueta que determina el color (activitat o família)
+PALETTES = {"suunto": "Suunto (per activitat)", "families": "Accessible (per família)"}
+
+
+def palette() -> str:
+    """Paleta triada a Diari → Preferències (per defecte, la de Suunto per activitat)."""
+    from mhounto.local_store import LocalStore
+
+    try:
+        p = LocalStore(DB).get_setting("palette", "suunto")
+    except Exception:  # noqa: BLE001
+        p = "suunto"
+    return p if p in PALETTES else "suunto"
+
+
 @st.cache_data(ttl=300)
+def _workouts(version: int, pal: str) -> pd.DataFrame:
+    df = data.workouts(DB)
+    if not df.empty:
+        df[GCOL] = df["activitat"] if pal == "suunto" else df["familia"]
+    return df
+
+
 def workouts() -> pd.DataFrame:
-    return data.workouts(DB)
+    return _workouts(DATA_VERSION, palette())
+
+
+@st.cache_data(ttl=300)
+def _group_style(version: int, pal: str, mode: str) -> dict:
+    df = _workouts(version, pal)
+    if pal == "families" or df.empty:
+        colors = theme.family_colors(mode)
+        return {"colors": colors, "order": theme.FAMILIES + [theme.OTHER_FAMILY], "hollow": {theme.OTHER_FAMILY}}
+    first = df.drop_duplicates("activitat").set_index("activitat")
+    colors, hollow = {}, set()
+    for label, r in first.iterrows():
+        col, _ = theme.suunto_activity_color(r["activity_id"], r["tipus"])
+        colors[label] = col
+        if col == theme.SUUNTO_GREY:
+            hollow.add(label)  # el gris de Suunto («altres») es dibuixa buit, com «Altres» a la paleta de famílies
+    order = list(df["activitat"].value_counts().index)  # per freqüència a tot l'historial: colors i ordre estables
+    return {"colors": colors, "order": order, "hollow": hollow}
+
+
+def group_colors() -> dict[str, str]:
+    return _group_style(DATA_VERSION, palette(), MODE)["colors"]
+
+
+def group_order(present=None) -> list[str]:
+    order = _group_style(DATA_VERSION, palette(), MODE)["order"]
+    return order if present is None else [g for g in order if g in set(present)]
+
+
+def is_hollow(group: str) -> bool:
+    return group in _group_style(DATA_VERSION, palette(), MODE)["hollow"]
 
 
 @st.cache_data(ttl=300)
@@ -71,6 +127,46 @@ def recovery(since: str) -> pd.DataFrame:
 @st.cache_data(ttl=300)
 def sleep(since: str) -> pd.DataFrame:
     return data.sleep(DB, since)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def osm_available() -> bool:
+    """Hi ha connexió amb els servidors de tessel·les d'OpenStreetMap? (es comprova cada 5 min).
+
+    Es demana la tessel·la mundial 0/0/0, que no revela cap ubicació."""
+    import urllib.request
+
+    req = urllib.request.Request("https://tile.openstreetmap.org/0/0/0.png", method="HEAD",
+                                 headers={"User-Agent": "MhoUnto/0.1 (personal dashboard)"})
+    try:
+        with urllib.request.urlopen(req, timeout=2.5) as r:
+            return 200 <= r.status < 400
+    except Exception:  # noqa: BLE001  (sense xarxa, DNS, temps esgotat...)
+        return False
+
+
+def map_view(lat, lon, pad: float = 0.12) -> dict:
+    """Centre i zoom d'un mapa de tessel·les perquè hi càpiga l'extensió de les coordenades donades."""
+    import math
+
+    la0, la1 = float(min(lat)), float(max(lat))
+    lo0, lo1 = float(min(lon)), float(max(lon))
+    dlat = max((la1 - la0) * (1 + pad), 1e-4)
+    dlon = max((lo1 - lo0) * (1 + pad), 1e-4)
+    # amplada útil ≈ 900 px i alçada ≈ 520 px; 256 px per tessel·la a zoom 0
+    z_lon = math.log2(900 * 360 / (256 * dlon))
+    z_lat = math.log2(520 * 170 / (256 * dlat * 1.0 / max(0.2, math.cos(math.radians((la0 + la1) / 2)))))
+    return dict(center=dict(lat=(la0 + la1) / 2, lon=(lo0 + lo1) / 2), zoom=max(1.0, min(16.0, min(z_lon, z_lat))))
+
+
+def osm_toggle(container, key: str, label: str = "Mapa OSM") -> bool:
+    """Commutador del fons d'OpenStreetMap: actiu per defecte si hi ha connexió."""
+    online = osm_available()
+    return container.toggle(
+        label, value=online, key=key, disabled=not online,
+        help=("Fons d'OpenStreetMap. El navegador en demana les tessel·les de la zona visible, i això revela "
+              "la zona a OpenStreetMap. Desactiva'l per dibuixar el traçat sense cap connexió externa.")
+        if online else "Sense connexió amb OpenStreetMap: es dibuixa el traçat sense fons de mapa.")
 
 
 def activity_colors() -> dict[str, str]:
@@ -157,5 +253,5 @@ def workout_label(row) -> str:
 
 def require_db() -> None:
     if not Path(DB).exists():
-        st.info("Encara no hi ha dades. Executa `suunto-local sync --all` després de `scripts/login.sh`.")
+        st.info("Encara no hi ha dades. Executa `mhounto sync --all` després de `scripts/login.sh`.")
         st.stop()

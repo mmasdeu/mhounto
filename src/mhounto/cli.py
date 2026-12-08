@@ -1,4 +1,4 @@
-"""Línia d'ordres: suunto-local {sync,status,reparse,dashboard,install-systemd}."""
+"""Línia d'ordres: mhounto {sync,status,reparse,dashboard,install-systemd}."""
 from __future__ import annotations
 
 import argparse
@@ -94,7 +94,7 @@ def cmd_dashboard(args) -> int:
 
 SYNC_SERVICE = """\
 [Unit]
-Description=suunto-local: sincronització amb el núvol de Suunto
+Description=MhoUnto: sincronització amb el núvol de Suunto
 Documentation=file://{repo}/README.md
 
 [Service]
@@ -111,7 +111,7 @@ NoNewPrivileges=yes
 
 SYNC_TIMER = """\
 [Unit]
-Description=suunto-local: sincronització periòdica
+Description=MhoUnto: sincronització periòdica
 
 [Timer]
 OnCalendar={calendar}
@@ -125,7 +125,7 @@ WantedBy=timers.target
 
 DASH_SERVICE = """\
 [Unit]
-Description=suunto-local: tauler Streamlit (només 127.0.0.1)
+Description=MhoUnto: tauler Streamlit (només 127.0.0.1)
 
 [Service]
 ExecStart={exe} dashboard --port {port}
@@ -139,16 +139,16 @@ WantedBy=default.target
 
 
 def cmd_install_systemd(args) -> int:
-    exe = shutil.which("suunto-local") or str(Path(sys.executable).parent / "suunto-local")
+    exe = shutil.which("mhounto") or str(Path(sys.executable).parent / "mhounto")
     if not Path(exe).exists():
-        print(f"no trobo l'executable suunto-local ({exe})", file=sys.stderr)
+        print(f"no trobo l'ordre mhounto ({exe})", file=sys.stderr)
         return 1
     repo = Path(__file__).resolve().parents[2]
     unit_dir = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd" / "user"
     units = {
-        "suunto-local-sync.service": SYNC_SERVICE.format(exe=exe, repo=repo, max_downloads=args.max_downloads),
-        "suunto-local-sync.timer": SYNC_TIMER.format(calendar=args.calendar),
-        "suunto-local-dashboard.service": DASH_SERVICE.format(exe=exe, port=args.port),
+        "mhounto-sync.service": SYNC_SERVICE.format(exe=exe, repo=repo, max_downloads=args.max_downloads),
+        "mhounto-sync.timer": SYNC_TIMER.format(calendar=args.calendar),
+        "mhounto-dashboard.service": DASH_SERVICE.format(exe=exe, port=args.port),
     }
     if args.print:
         for name, text in units.items():
@@ -159,7 +159,7 @@ def cmd_install_systemd(args) -> int:
         (unit_dir / name).write_text(text)
         print(f"escrit {unit_dir / name}")
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
-    enable = ["suunto-local-sync.timer"] + (["suunto-local-dashboard.service"] if args.dashboard else [])
+    enable = ["mhounto-sync.timer"] + (["mhounto-dashboard.service"] if args.dashboard else [])
     subprocess.run(["systemctl", "--user", "enable", "--now", *enable], check=True)
     print("activat:", ", ".join(enable))
     print("Perquè funcioni amb la sessió tancada: loginctl enable-linger $USER")
@@ -167,7 +167,7 @@ def cmd_install_systemd(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="suunto-local", description=__doc__)
+    ap = argparse.ArgumentParser(prog="mhounto", description=__doc__)
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
 

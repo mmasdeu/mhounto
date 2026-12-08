@@ -193,3 +193,141 @@ def swim_lengths(events: pd.DataFrame) -> pd.DataFrame:
             rows.append({"llarg": s.get("TotalLengths"), "durada_s": s.get("PrevPoolLengthDuration"),
                          "estil": s.get("PrevPoolLengthStyle"), "t_ms": e["t_ms"]})
     return pd.DataFrame(rows)
+
+
+# ------------------------------------------------- ritme ajustat al pendent (GAP)
+def minetti_cost(grade: np.ndarray) -> np.ndarray:
+    """Cost energètic de córrer (J/kg/m) en funció del pendent (Minetti et al., 2002)."""
+    i = np.clip(grade, -0.45, 0.45)
+    return 155.4 * i**5 - 30.4 * i**4 - 43.3 * i**3 + 46.3 * i**2 + 19.5 * i + 3.6
+
+
+def grade_series(samples: pd.DataFrame, window_s: int = 15) -> pd.Series:
+    """Pendent (fracció) suavitzat a partir d'altitud i distància."""
+    s = samples[["t", "distance", "altitude"]].copy()
+    alt = s["altitude"].rolling(window_s, center=True, min_periods=1).mean()
+    d_alt = alt.diff(window_s)
+    d_dist = s["distance"].diff(window_s)
+    g = (d_alt / d_dist.where(d_dist > 3)).clip(-0.45, 0.45)
+    return g.shift(-(window_s // 2)).fillna(0.0)
+
+
+def gap_speed(samples: pd.DataFrame) -> pd.Series:
+    """Velocitat equivalent en pla (m/s): velocitat · C(pendent) / C(0)."""
+    g = grade_series(samples).to_numpy()
+    return samples["speed"] * minetti_cost(g) / minetti_cost(np.zeros(1))[0]
+
+
+# ------------------------------------------------------------ pujades i VAM
+def climbs(samples: pd.DataFrame, min_gain: float = 40.0, max_drop: float = 12.0) -> pd.DataFrame:
+    """Detecta pujades sostingudes sobre l'altitud baromètrica suavitzada.
+
+    Una pujada comença en un mínim local i acaba quan l'altitud baixa més de `max_drop` m
+    respecte del màxim assolit; es conserva si el desnivell guanyat és >= `min_gain` m.
+    """
+    s = samples[["t", "altitude", "distance"]].dropna(subset=["altitude"])
+    if len(s) < 30:
+        return pd.DataFrame()
+    t = s["t"].to_numpy(dtype=float)
+    alt = s["altitude"].rolling(15, center=True, min_periods=1).mean().to_numpy()
+    dist = s["distance"].to_numpy(dtype=float)
+    out = []
+    i0, lo, hi, ihi = 0, alt[0], alt[0], 0
+    for i in range(1, len(alt)):
+        a = alt[i]
+        if a > hi:
+            hi, ihi = a, i
+        if hi - a > max_drop or i == len(alt) - 1:
+            gain = hi - lo
+            if gain >= min_gain and ihi > i0:
+                dur = t[ihi] - t[i0]
+                dd = dist[ihi] - dist[i0] if not (np.isnan(dist[ihi]) or np.isnan(dist[i0])) else np.nan
+                out.append({"t_start": t[i0], "t_end": t[ihi], "desnivell_m": gain, "durada_s": dur,
+                            "distancia_m": dd, "pendent_pct": 100 * gain / dd if dd and dd > 0 else np.nan,
+                            "vam_m_h": gain / (dur / 3600) if dur > 0 else np.nan,
+                            "alt_inici": lo, "alt_final": hi})
+            i0, lo, hi, ihi = i, a, a, i
+        elif a < lo:
+            i0, lo, hi, ihi = i, a, a, i
+    return pd.DataFrame(out)
+
+
+def vam(samples: pd.DataFrame) -> float | None:
+    """VAM (m/h) sobre els trams en pujada (velocitat vertical > 0,05 m/s)."""
+    v = samples["vspeed"].dropna()
+    up = v[v > 0.05]
+    if len(up) < 60:
+        return None
+    return float(up.mean() * 3600)
+
+
+# ------------------------------------------------------ corba de millor mitjana
+MEAN_MAX_DURATIONS = [5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 5400, 7200]
+
+
+def mean_max(samples: pd.DataFrame, column: str, durations=MEAN_MAX_DURATIONS) -> dict[int, float]:
+    """Millor mitjana de `column` per a cada durada (s), sobre una sèrie reindexada a 1 s."""
+    s = samples[["t", column]].dropna()
+    if len(s) < 10:
+        return {}
+    ser = s.set_index("t")[column]
+    ser = ser[~ser.index.duplicated()].reindex(range(int(ser.index.min()), int(ser.index.max()) + 1))
+    out = {}
+    for d in durations:
+        if d > len(ser):
+            break
+        m = ser.rolling(d, min_periods=int(d * 0.8)).mean().max()
+        if pd.notna(m):
+            out[d] = float(m)
+    return out
+
+
+# ------------------------------------------------------------- intervals
+def classify_intervals(lp: pd.DataFrame) -> pd.DataFrame:
+    """Marca cada volta com a «treball» o «descans» (2-means sobre la velocitat, o la FC si no n'hi ha)."""
+    if lp.empty or len(lp) < 3:
+        return pd.DataFrame()
+    lp = lp.copy()
+    speed = (lp["distancia_m"] / lp["durada_s"]).where(lp["distancia_m"].notna())
+    x = speed if speed.notna().sum() >= 3 and speed.std() > 0.05 else lp["fc_mitjana"]
+    if x.notna().sum() < 3 or x.std() == 0 or pd.isna(x.std()):
+        return pd.DataFrame()
+    lo, hi = float(x.min()), float(x.max())
+    for _ in range(20):
+        thr = (lo + hi) / 2
+        lo_new, hi_new = x[x <= thr].mean(), x[x > thr].mean()
+        if pd.isna(lo_new) or pd.isna(hi_new) or (lo_new == lo and hi_new == hi):
+            break
+        lo, hi = lo_new, hi_new
+    lp["fase"] = np.where(x > (lo + hi) / 2, "Treball", "Descans")
+    lp["velocitat_ms"] = speed
+    # només té sentit si hi ha una separació clara (>15 %) entre els dos grups
+    if hi <= lo * 1.15:
+        return pd.DataFrame()
+    work = lp[lp["fase"] == "Treball"]
+    lp.loc[work.index, "repeticio"] = range(1, len(work) + 1)
+    return lp
+
+
+# ------------------------------------------------------------- zones pròpies
+def time_in_zones(values: pd.Series, lower_limits: list[float]) -> pd.DataFrame:
+    """Segons a cada zona donats els límits inferiors de Z2..Zn (Z1 = per sota del primer)."""
+    v = values.dropna()
+    edges = [-np.inf] + list(lower_limits) + [np.inf]
+    counts = pd.cut(v, edges, right=False, labels=[f"Z{i}" for i in range(1, len(edges))]).value_counts(sort=False)
+    return pd.DataFrame({"zona": counts.index.astype(str), "temps_s": counts.to_numpy(dtype=float),
+                         "limit_inferior": [None] + list(lower_limits)})
+
+
+# ----------------------------------------------------------- regularitat del son
+def sleep_regularity(nights: pd.DataFrame) -> pd.DataFrame:
+    """Per nit: hora d'anar a dormir i de llevar-se en hores decimals (anar a dormir >= 12 = vespre;
+    s'expressa com a 18..36 per no trencar la mitjanit)."""
+    n = nights.copy()
+    start_h = n["t"].dt.hour + n["t"].dt.minute / 60
+    end = n["t"] + pd.to_timedelta(n["duration_s"], unit="s")
+    end_h = end.dt.hour + end.dt.minute / 60
+    n["anar_a_dormir_h"] = np.where(start_h < 12, start_h + 24, start_h)
+    n["llevar_se_h"] = end_h + np.where(end.dt.normalize() > n["nit"], 24, 0)
+    n["mig_h"] = (n["anar_a_dormir_h"] + n["llevar_se_h"]) / 2
+    return n

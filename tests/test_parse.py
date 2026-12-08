@@ -1,6 +1,6 @@
 import math
 
-from suunto_local import parse
+from mhounto import parse
 
 
 def _sample(t, **inner):
@@ -51,7 +51,7 @@ def test_workout_row_prefers_workout_max_hr_and_reads_extensions():
 
 
 def test_best_efforts_sliding_window():
-    from suunto_local.analytics import best_efforts
+    from mhounto.analytics import best_efforts
     # 0-1000 m en 300 s, després 1000-2000 m en 200 s (més ràpid)
     t = list(range(0, 501))
     d = [i * (1000 / 300) if i <= 300 else 1000 + (i - 300) * 5 for i in t]
@@ -62,7 +62,7 @@ def test_best_efforts_sliding_window():
 
 def test_training_load_converges():
     import pandas as pd
-    from suunto_local.analytics import training_load
+    from mhounto.analytics import training_load
     idx = pd.date_range("2024-01-01", periods=200, freq="D")
     tl = training_load(pd.Series(100.0, index=idx))
     assert 95 < tl["ctl"].iloc[199] < 100 and abs(tl["atl"].iloc[199] - 100) < 0.1
@@ -70,7 +70,7 @@ def test_training_load_converges():
 
 
 def test_best_efforts_ignores_gps_jumps():
-    from suunto_local.analytics import best_efforts
+    from mhounto.analytics import best_efforts
     t = list(range(0, 601))
     d = [i * 3.0 for i in t]           # 3 m/s constants
     d = [x + (500 if i >= 300 else 0) for i, x in enumerate(d)]  # salt de 500 m al segon 300
@@ -79,7 +79,7 @@ def test_best_efforts_ignores_gps_jumps():
 
 
 def test_best_efforts_cadence_bound_rejects_vehicle_segment():
-    from suunto_local.analytics import best_efforts
+    from mhounto.analytics import best_efforts
     t = list(range(0, 1201))
     # 600 s corrent a 3 m/s (cadència 85) i 600 s «en vehicle» a 7 m/s amb cadència 0
     d, x = [], 0.0
@@ -89,3 +89,34 @@ def test_best_efforts_cadence_bound_rejects_vehicle_segment():
     cad = [85.0 if i < 600 else 0.0 for i in t]
     be = {b["distance_m"]: b for b in best_efforts(t, d, targets=[1000], max_speed=7.5, cadence=cad)}
     assert be[1000]["time_s"] >= 330  # el tram de vehicle no compta
+
+
+def test_gap_flat_equals_speed_and_uphill_is_faster():
+    import pandas as pd
+    from mhounto.analytics import gap_speed
+    t = list(range(200))
+    flat = pd.DataFrame({"t": t, "distance": [3.0 * i for i in t], "altitude": [100.0] * 200, "speed": [3.0] * 200})
+    assert abs(gap_speed(flat).mean() - 3.0) < 1e-6
+    up = flat.assign(altitude=[100 + 0.3 * i for i in t])  # 10 % de pendent
+    assert gap_speed(up).iloc[50:150].mean() > 3.5
+
+
+def test_climb_detection_and_mean_max():
+    import pandas as pd
+    from mhounto.analytics import climbs, mean_max
+    t = list(range(1200))
+    alt = [100 + 0.2 * i if i < 600 else 220 - 0.2 * (i - 600) for i in t]  # +120 m i -120 m
+    s = pd.DataFrame({"t": t, "altitude": alt, "distance": [2.0 * i for i in t],
+                      "hr": [120.0 if i < 600 else 150.0 for i in t]})
+    c = climbs(s)
+    assert len(c) == 1 and 100 < c["desnivell_m"].iloc[0] <= 121
+    mm = mean_max(s, "hr", durations=[60, 600, 1200])
+    assert mm[60] == 150 and mm[600] == 150 and abs(mm[1200] - 135) < 1e-9
+
+
+def test_classify_intervals_separates_work_and_rest():
+    import pandas as pd
+    from mhounto.analytics import classify_intervals
+    lp = pd.DataFrame({"durada_s": [120, 60] * 4, "distancia_m": [500, 100] * 4, "fc_mitjana": [170, 130] * 4})
+    c = classify_intervals(lp)
+    assert list(c["fase"]) == ["Treball", "Descans"] * 4 and c["repeticio"].max() == 4
